@@ -7,11 +7,12 @@ Blocks:
   - Redirects to private addresses
 
 Content size is capped at 10 MiB.
+Uses trafilatura for content extraction (handles JS-heavy pages better than
+raw BeautifulSoup), with BeautifulSoup as fallback.
 """
 
 from __future__ import annotations
 
-import urllib.parse
 from pathlib import Path
 
 from src.core.exceptions import DocumentProcessingError, SSRFBlockedError
@@ -30,10 +31,9 @@ class WebLoader(BaseLoader):
     def load(self, source: str | Path) -> list[RawDocument]:
         try:
             import requests
-            from bs4 import BeautifulSoup
         except ImportError as exc:
             raise DocumentProcessingError(
-                "requests and beautifulsoup4 are required for web loading."
+                "requests is required for web loading."
             ) from exc
 
         url = str(source)
@@ -45,11 +45,10 @@ class WebLoader(BaseLoader):
                 timeout=_TIMEOUT_SECONDS,
                 allow_redirects=True,
                 stream=True,
-                headers={"User-Agent": "RAGLab-Ingestion/1.0"},
+                headers={"User-Agent": "Mozilla/5.0 (compatible; RAGLab-Ingestion/1.0)"},
             )
             resp.raise_for_status()
 
-            # Re-check the final URL after redirects
             final_url = resp.url
             validate_redirect(final_url)
 
@@ -74,29 +73,72 @@ class WebLoader(BaseLoader):
                 f"Non-text content type '{content_type}' at '{url}'."
             )
 
-        soup = BeautifulSoup(content, "html.parser")
+        html = content.decode("utf-8", errors="replace")
 
-        for tag in soup(["script", "style", "nav", "footer", "header", "aside"]):
-            tag.decompose()
+        # Try trafilatura first — better at extracting main content
+        text, title = _extract_with_trafilatura(html, url)
 
-        title_tag = soup.find("title")
-        title = title_tag.get_text(strip=True) if title_tag else url
+        # Fallback to BeautifulSoup if trafilatura got nothing
+        if not text or len(text.strip()) < 50:
+            text, title = _extract_with_bs4(html, url, title)
 
-        main = soup.find("main") or soup.find("article") or soup.body or soup
-        text = main.get_text(separator="\n", strip=True) if main else soup.get_text(separator="\n", strip=True)
-
-        if not text.strip():
+        if not text or not text.strip():
             raise DocumentProcessingError(f"No text content extracted from '{url}'.")
 
         return [RawDocument(
             text=text,
             source_type="url",
-            filename=title[:200],
+            filename=(title or url)[:200],
             source_url=url,
             metadata={
-                "title": title,
+                "title": title or url,
                 "url": url,
                 "content_type": content_type,
                 "content_length_bytes": len(content),
             },
         )]
+
+
+def _extract_with_trafilatura(html: str, url: str) -> tuple[str, str]:
+    try:
+        import trafilatura
+    except ImportError:
+        return "", ""
+
+    text = trafilatura.extract(
+        html,
+        url=url,
+        include_comments=False,
+        include_tables=True,
+        no_fallback=False,
+        favor_recall=True,
+    ) or ""
+
+    title = ""
+    try:
+        meta = trafilatura.extract_metadata(html, default_url=url)
+        title = (meta.title if meta and meta.title else "") or ""
+    except Exception:
+        pass
+
+    return text, title
+
+
+def _extract_with_bs4(html: str, url: str, existing_title: str) -> tuple[str, str]:
+    try:
+        from bs4 import BeautifulSoup
+    except ImportError:
+        return "", existing_title
+
+    soup = BeautifulSoup(html, "html.parser")
+
+    for tag in soup(["script", "style", "nav", "footer", "header", "aside"]):
+        tag.decompose()
+
+    title_tag = soup.find("title")
+    title = existing_title or (title_tag.get_text(strip=True) if title_tag else url)
+
+    main = soup.find("main") or soup.find("article") or soup.body or soup
+    text = main.get_text(separator="\n", strip=True) if main else soup.get_text(separator="\n", strip=True)
+
+    return text, title

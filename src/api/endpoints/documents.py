@@ -199,10 +199,19 @@ async def ingest_from_url(
     except DocumentAlreadyExistsError as exc:
         raise HTTPException(status_code=409, detail=exc.message) from exc
 
+    await db.commit()
+
+    await run_indexing_pipeline(
+        document_id=result.document_id,
+        job_id=result.job_id,
+        workspace_id=workspace_id,
+        db=db,
+    )
+
     return IngestionJobResponse(
         job_id=result.job_id,
         document_id=result.document_id,
-        status="pending",
+        status="completed",
         filename=result.filename,
         source_type=result.source_type,
         char_count=result.char_count,
