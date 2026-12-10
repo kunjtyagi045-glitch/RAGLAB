@@ -333,7 +333,3 @@ This project intentionally avoids LangChain. Every component is implemented from
 This gives full control over the pipeline, easier debugging, and better performance than abstraction layers.
 
 ---
-
-## License
-
-MIT
