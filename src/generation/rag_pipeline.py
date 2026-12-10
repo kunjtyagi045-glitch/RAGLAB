@@ -221,12 +221,15 @@ async def generate_stream(
     messages = build_rag_messages(query, sources, conversation_history, roles=list(user_ctx.roles))
 
     # 3. Stream LLM response, accumulate for citation extraction
+    import re as _re
+    _citation_pattern = _re.compile(r'\[S\d*\]|\bSources?:\s*(\[S\d*\],?\s*)+', _re.IGNORECASE)
+
     full_answer = ""
     async for delta in chat_stream(messages):
         full_answer += delta
-        yield delta
+        yield _citation_pattern.sub('', delta)
 
-    # 4. Build citations from accumulated answer
+    # 4. Build citations from accumulated answer (use raw for citation matching)
     _, citations = build_citations(results, full_answer, filenames=filenames)
 
     sentinel = json.dumps({

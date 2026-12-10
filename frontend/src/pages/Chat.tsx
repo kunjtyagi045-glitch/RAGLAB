@@ -3,6 +3,7 @@ import { Send, Bot, User, BookOpen, Loader2, AlertCircle } from 'lucide-react'
 import { streamQuery, type Citation } from '../api/query'
 import { useAuthStore } from '../store/authStore'
 import { clsx } from 'clsx'
+import ReactMarkdown from 'react-markdown'
 
 interface Message {
   id: string
@@ -61,7 +62,25 @@ function MessageBubble({ msg }: { msg: Message }) {
               : 'rounded-tl-sm bg-surface-800 text-gray-100',
           )}
         >
-          {msg.content || (msg.streaming && <span className="animate-pulse text-gray-500">▌</span>)}
+          {isUser ? (
+            msg.content
+          ) : msg.content ? (
+            <ReactMarkdown
+              components={{
+                h2: ({ children }) => <h2 className="mt-3 mb-1 text-sm font-bold text-gray-100">{children}</h2>,
+                h3: ({ children }) => <h3 className="mt-2 mb-1 text-sm font-semibold text-gray-200">{children}</h3>,
+                strong: ({ children }) => <strong className="font-semibold text-gray-100">{children}</strong>,
+                ul: ({ children }) => <ul className="ml-4 mt-1 list-disc space-y-1 text-gray-200">{children}</ul>,
+                ol: ({ children }) => <ol className="ml-4 mt-1 list-decimal space-y-1 text-gray-200">{children}</ol>,
+                li: ({ children }) => <li className="text-sm">{children}</li>,
+                p: ({ children }) => <p className="mb-1 text-sm text-gray-200">{children}</p>,
+              }}
+            >
+              {msg.content}
+            </ReactMarkdown>
+          ) : (
+            msg.streaming && <span className="animate-pulse text-gray-500">▌</span>
+          )}
         </div>
         {!isUser && msg.citations && (
           <CitationPanel citations={msg.citations} />

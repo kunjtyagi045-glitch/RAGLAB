@@ -55,8 +55,8 @@ def build_citations(
 
     citations: list[Citation] = []
     for sid, r in id_to_result.items():
-        if sid not in referenced_sids:
-            continue
+        # Always include all retrieved sources as citations
+        _ = referenced_sids
         doc_id = str(r.document_id)
         citations.append(Citation(
             source_id=sid,
