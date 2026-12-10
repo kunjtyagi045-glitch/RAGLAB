@@ -1,0 +1,16 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential libpq-dev curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-phase1.txt requirements-dev.txt ./
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir -r requirements-phase1.txt \
+    && pip install --no-cache-dir pytest pytest-asyncio pytest-mock pytest-cov httpx
+
+COPY . .
+
+CMD ["python", "-m", "pytest", "tests/", "-v"]

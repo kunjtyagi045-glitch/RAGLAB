@@ -1,0 +1,122 @@
+version: "3.9"
+
+services:
+
+  # ── PostgreSQL ──────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: raglab_postgres
+    environment:
+      POSTGRES_USER: raglab
+      POSTGRES_PASSWORD: raglab_password
+      POSTGRES_DB: raglab
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raglab -d raglab"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── Redis ───────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: raglab_redis
+    command: >
+      redis-server
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+      --save ""
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── Migration + seed (runs once, then exits) ────────────────────────────────
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: raglab_migrate
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://raglab:raglab_password@postgres:5432/raglab
+      REDIS_URL: redis://redis:6379/0
+      APP_ENV: development
+    command: >
+      sh -c "
+        alembic upgrade head &&
+        python scripts/seed.py
+      "
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # ── Backend ─────────────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: raglab_backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://raglab:raglab_password@postgres:5432/raglab
+      REDIS_URL: redis://redis:6379/0
+      APP_ENV: development
+      UPLOAD_DIR: /app/data/raw
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+      - chroma_data:/app/data/chroma
+      - faiss_data:/app/data/faiss
+      - bm25_data:/app/data/bm25
+      - upload_data:/app/data/raw
+      - hf_cache:/app/.cache/huggingface
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+    restart: unless-stopped
+
+  # ── Frontend ─────────────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    container_name: raglab_frontend
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      VITE_API_URL: http://localhost:8000
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+
+volumes:
+  postgres_data:
+  chroma_data:
+  faiss_data:
+  bm25_data:
+  upload_data:
+  hf_cache:

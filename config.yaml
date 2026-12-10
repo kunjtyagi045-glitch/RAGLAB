@@ -1,0 +1,101 @@
+app:
+  name: RAGLab
+  version: "0.1.0"
+  environment: development  # development | production
+
+embedding:
+  model: sentence-transformers/all-MiniLM-L6-v2
+  device: cpu               # cpu | cuda
+  batch_size: 32
+  dimension: 384
+  normalize: true
+
+chunking:
+  strategy: semantic        # fixed | recursive | semantic
+  chunk_size_tokens: 200
+  overlap_tokens: 30
+  semantic_breakpoint_percentile: 95
+  chunk_size: 1000          # characters
+  chunk_overlap: 200        # characters
+  min_chunk_size: 100       # characters (semantic chunker min)
+
+vector_store:
+  provider: chromadb
+  persist_directory: ./data/chroma
+
+faiss:
+  index_type: flat          # flat | ivf | hnsw
+  metric: cosine            # cosine | l2 | dot
+  index_directory: ./data/faiss
+  ivf_nlist: 100            # IVF partition count (used only when index_type=ivf)
+  hnsw_m: 16                # HNSW graph connectivity (used only when index_type=hnsw)
+
+bm25:
+  k1: 1.5
+  b: 0.75
+  index_directory: ./data/bm25
+
+retrieval:
+  strategy: hybrid          # dense | sparse | hybrid
+  dense_top_k: 20
+  sparse_top_k: 20
+  rrf_k: 60                 # RRF constant; higher = less aggressive rank compression
+
+reranking:
+  enabled: false
+  model: cross-encoder/ms-marco-MiniLM-L6-v2
+  top_k: 5
+  batch_size: 16
+
+query:
+  execution_mode: automatic  # automatic | direct | multi_query | decomposed | multi_hop
+  rewriting_enabled: true
+  decomposition_enabled: true
+  multi_query_enabled: true
+  multi_hop_enabled: true
+  max_subquestions: 6
+  max_query_variations: 3
+  max_hops: 3
+  max_retrieval_retries: 2
+  max_concurrency: 4
+
+llm:
+  provider: deepseek
+  temperature: 0.1
+  max_output_tokens: 2048
+  timeout_seconds: 60
+  max_retries: 2
+
+cache:
+  enabled: true
+  exact_enabled: true
+  semantic_enabled: true
+  embedding_enabled: true
+  retrieval_enabled: true
+  subquery_enabled: true
+  semantic_threshold: 0.95
+  exact_ttl_seconds: 3600
+  semantic_ttl_seconds: 3600
+  embedding_ttl_seconds: 86400
+  retrieval_ttl_seconds: 1800
+  subquery_ttl_seconds: 1800
+  max_semantic_entries: 1000
+
+memory:
+  enabled: true
+  max_messages: 10
+  ttl_seconds: 86400
+
+security:
+  default_deny: true
+  workspace_isolation: true
+  strict_retrieval_filtering: true
+  max_upload_size_mb: 25
+  access_token_expire_minutes: 15
+  refresh_token_expire_days: 7
+  max_login_attempts: 5
+  login_lockout_seconds: 300
+
+logging:
+  level: DEBUG               # DEBUG | INFO | WARNING | ERROR
+  format: json              # json | text
