@@ -66,38 +66,127 @@ Each user gets a **role-aware AI assistant** that adapts its response format and
 
 ## Architecture
 
+### Document Ingestion Pipeline
+
 ```
-User Query
-    │
-    ▼
-Query Embedding (Sentence Transformers — all-MiniLM-L6-v2)
-    │
-    ├──────────────────────────┐
-    │                          │
-    ▼                          ▼
-FAISS Dense Search         BM25 Sparse Search
-(semantic similarity)      (keyword matching)
-    │                          │
-    └──────────┬───────────────┘
-               │
-               ▼
-        RRF Fusion
-   (Reciprocal Rank Fusion)
-               │
-               ▼
-     ACL Filter (per-user document access)
-               │
-               ▼
-    Cross-Encoder Reranker (optional)
-               │
-               ▼
-    Context Assembly + Role-Based Prompt
-               │
-               ▼
-    DeepSeek LLM (streamed via SSE)
-               │
-               ▼
-    Response + Source Citations
+  Document Input (PDF · DOCX · TXT · CSV · URL · Markdown)
+        │
+        ▼
+  ┌─────────────┐    ┌──────────────┐
+  │  SSRF Guard │    │ Deduplicator │   ← blocks private IPs / SHA-256 hash check
+  └─────────────┘    └──────────────┘
+        │
+        ▼
+  Loader  (trafilatura for URLs · PyPDF · python-docx · csv)
+        │
+        ▼
+  Preprocessor  (clean · normalize · strip noise)
+        │
+        ▼
+  Chunker  (Fixed | Recursive | Semantic — set in config.yaml)
+        │
+        ▼
+  Embedding Model  (all-MiniLM-L6-v2 · 384-dim vectors)
+        │
+        ├──── Cache HIT? ──→  Redis Embedding Cache  ──→ skip compute
+        │
+        ▼
+  ┌──────────────────┐    ┌──────────────────┐    ┌────────────────────┐
+  │   FAISS Index    │    │   BM25 Index     │    │    PostgreSQL      │
+  │  (dense vectors) │    │  (sparse tokens) │    │  documents/chunks  │
+  │  per workspace   │    │  per workspace   │    │  vector_id_mapping │
+  └──────────────────┘    └──────────────────┘    └────────────────────┘
+        │
+        ▼
+  IngestionJob → status: completed
+```
+
+---
+
+### Query & Retrieval Pipeline
+
+```
+  User Query  (JWT scoped token · workspace_id · role)
+        │
+        ▼
+  Auth & RBAC Check  (permissions · allowed_document_ids via ACL)
+        │
+        ├──── Exact Cache HIT? ──→  Redis  ──→ return cached response instantly
+        │
+        ├──── Semantic Cache HIT? ──→  Redis  ──→ return similar cached response
+        │
+        ▼
+  Query Rewriter  (rephrase for better retrieval)
+        │
+        ▼
+  Query Embedding  (all-MiniLM-L6-v2)
+        │
+        ├──── Embedding Cache HIT? ──→  Redis  ──→ skip model inference
+        │
+        ▼
+        │
+        ├──────────────────────────┐
+        │                          │
+        ▼                          ▼
+  FAISS Dense Search         BM25 Sparse Search
+  (semantic similarity)      (keyword matching)
+        │                          │
+        └──────────┬───────────────┘
+                   │
+                   ▼
+            RRF Fusion
+       (Reciprocal Rank Fusion — merge + re-score)
+                   │
+                   ▼
+        ACL Filter  (remove chunks user cannot access)
+                   │
+                   ▼
+        Cross-Encoder Reranker  (optional · ms-marco-MiniLM-L-6-v2)
+                   │
+                   ▼
+        Role-Based Prompt Builder
+        ┌──────────┬──────────┬──────────┬──────────┐
+        │  Admin   │ Manager  │ Employee │  Guest   │
+        │ detailed │structured│  short  │ 1-2 sent │
+        └──────────┴──────────┴──────────┴──────────┘
+                   │
+                   ▼
+        DeepSeek LLM  (real-time SSE streaming)
+                   │
+                   ▼
+        Response + Source Citations Panel
+```
+
+---
+
+### Auth Flow
+
+```
+  Step 1: Login               Step 2: Select Workspace       Step 3: Use App
+  ─────────────────           ────────────────────────       ──────────────────
+  email + password      →     pre-auth token          →      scoped JWT token
+                              + workspace_id                  role + permissions
+                                                              resolved per request
+```
+
+---
+
+### Storage Layer
+
+```
+  ┌──────────────────────────────────────────────────────────────────────┐
+  │                         Storage Overview                             │
+  ├──────────────┬───────────────┬───────────────┬────────────────────── ┤
+  │  PostgreSQL  │     FAISS     │     BM25      │        Redis          │
+  ├──────────────┼───────────────┼───────────────┼───────────────────────┤
+  │ users        │ dense vectors │ sparse tokens │ embedding cache       │
+  │ workspaces   │ per workspace │ per workspace │ exact query cache     │
+  │ roles        │ Docker volume │ Docker volume │ semantic query cache  │
+  │ documents    │ persisted     │ pickled files │ retrieval cache       │
+  │ chunks       │               │               │                       │
+  │ refresh_tokens│              │               │                       │
+  │ audit_logs   │               │               │                       │
+  └──────────────┴───────────────┴───────────────┴───────────────────────┘
 ```
 
 ---
